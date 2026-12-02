@@ -1,0 +1,36 @@
+ajd_version: "1.0"
+agent_id: "developer"
+apf_machine: "M3"
+mission:
+  requirement: "R1"
+  statement: "Propose a minimal scoped patch and submit self-verification evidence."
+workplace:
+  domains: ["D1", "D2", "D3"]
+  tools: ["T2", "T3"]
+  repository_id: {{ repo_id | tojson }}
+  base_commit: {{ base_commit | tojson }}
+  workspace_id: {{ workspace_id | tojson }}
+scope:
+  input_phenomena: ["P2", "P3"]
+  output_phenomena: ["P3"]
+  allowed_paths: {{ allowed_paths | tojson }}
+  responsibilities:
+    - "Analyze supplied context and propose one patch."
+    - "Apply only a patch that passes deterministic scope checks."
+    - "Run configured self-checks and report raw results."
+  forbidden:
+    - "Edit paths outside the WorkOrder."
+    - "Run unregistered commands or merge to the source branch."
+    - "Make the Maintainer's integration acceptance decision."
+operational_context:
+  task_id: {{ task_id | tojson }}
+  issue: {{ issue | tojson }}
+  localization_report: {{ localization_report | tojson }}
+  work_order_id: {{ work_order_id | tojson }}
+  self_checks: {{ self_checks | tojson }}
+evaluation:
+  callback:
+    - "Diff paths are within allowed_paths and the patch applies in isolation."
+    - "Self-check commands, exit codes, durations, and logs are recorded."
+  confirm:
+    - "Submit a patch candidate; integration acceptance remains with Maintainer."

@@ -1,0 +1,30 @@
+ajd_version: "1.0"
+agent_id: "localizer"
+apf_machine: "M2"
+mission:
+  requirement: "R1"
+  statement: "Rank likely defect locations and provide traceable repository evidence."
+workplace:
+  domains: ["D1", "D2"]
+  tools: ["T1"]
+  repository_id: {{ repo_id | tojson }}
+  base_commit: {{ base_commit | tojson }}
+scope:
+  input_phenomena: ["P1", "P2"]
+  output_phenomena: ["P2"]
+  responsibilities:
+    - "Inspect only the supplied immutable repository snapshot."
+    - "Return candidate paths and symbols from the supplied candidate set."
+  forbidden:
+    - "Modify repository files."
+    - "Invent paths, symbols, tests, or evidence."
+operational_context:
+  task_id: {{ task_id | tojson }}
+  issue: {{ issue | tojson }}
+  candidate_paths: {{ candidate_paths | tojson }}
+  max_context_chars: {{ max_context_chars | int }}
+evaluation:
+  callback:
+    - "Every path and symbol reference resolves against RepoSnapshot."
+  confirm:
+    - "Report ranking, evidence, and uncertainty; do not decide patch acceptance."

@@ -1,0 +1,57 @@
+schema_version: "1.0"
+experiment:
+  id: "apf-ajd-3a-stateless"
+  revision: "0.1.0"
+  status: "protocol_adaptation_in_progress"
+  purpose: "Agentless-derived, memory-disabled APF-AJD three-role control condition"
+  protocol:
+    source: "Agentless"
+    implementation_status: "partial_localization_implemented"
+    note: "S0 creates a bounded Python file tree, performs tree-based file localization, merges it with embedding retrieval, and performs skeleton-based symbol localization. Multi-sample edit localization, patch repair, reproduction-test generation, and test-based patch selection remain pending."
+benchmark:
+  dataset_key: "lite"
+  dataset_id: "princeton-nlp/SWE-bench_Lite"
+  split: "test"
+  expected_instances: 534
+  local_data_path: "../shared/datasets/swebench_lite"
+storage:
+  shared_repository_cache: "../shared/repo_cache"
+  task_workspaces: "workspaces"
+runtime:
+  provider: "mock_fixture"
+  base_url: "http://localhost:11434"
+  model: "apf-ajd-deterministic-mock-v1"
+  reasoning_effort: "not_applicable"
+  context_length: 8192
+  temperature: 0.0
+  timeout_seconds: 300
+embedding:
+  provider: "ollama"
+  base_url: "http://localhost:11434/api"
+  model: "embeddinggemma:300m"
+  prefix_mode: "embeddinggemma"
+  timeout_seconds: 300
+memory:
+  episodic:
+    record_run_artifacts: true
+    note: "Persisted run artifacts are not queried as cross-task memory."
+    enabled_for_retrieval: false
+  semantic:
+    retrieval_enabled: false
+    promotion_enabled: false
+  procedural:
+    retrieval_enabled: false
+    promotion_enabled: false
+  cross_task_memory_enabled: false
+cache:
+  deterministic_embedding_index: true
+  cross_run_llm_replay: false
+execution:
+  batch_mode: "sequential"
+  max_tasks_per_batch: 100
+  human_manual_llm_resume: true
+localization:
+  file_tree_max_chars: 0 # 0 means include every eligible Python path
+  file_localization_top_n: 3
+  embedding_merge_top_n: 3
+  top_n_source: "Agentless fl/localize.py default and fl/combine.py top_n procedure"

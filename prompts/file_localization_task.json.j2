@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "task_id": {{ task_id | tojson }},
+  "task_type": "file_localization",
+  "agent": "localizer",
+  "mission": "Using the issue and the supplied repository file tree, identify and rank the most suspicious source files that likely need editing. This is the first localization pass; do not use code contents or invent repository facts.",
+  "input": {
+    "issue": {{ issue | tojson }},
+    "repository": {
+      "repo_id": {{ repo_id | tojson }},
+      "base_commit": {{ base_commit | tojson }},
+      "source_file_tree": {{ source_file_tree | tojson }},
+      "maximum_candidates": {{ maximum_candidates | tojson }}
+    }
+  },
+  "constraints": [
+    "Return no more than repository.maximum_candidates files.",
+    "Return only complete file paths explicitly shown in repository.source_file_tree.tree.",
+    "Rank files from most to least likely to require changes.",
+    "Use only the issue and supplied file-tree evidence; do not invent symbols, code behavior, or tests.",
+    "If the tree is truncated, do not infer paths from omitted portions.",
+    "Do not propose a patch or request tools."
+  ],
+  "output_schema_ref": "llm_tasks/file_localization_response.schema.json",
+  "llm_policy": {
+    "max_calls": 1,
+    "temperature": 0,
+    "allow_tool_calls": false,
+    "on_invalid_output": "fail_without_retry"
+  }
+}

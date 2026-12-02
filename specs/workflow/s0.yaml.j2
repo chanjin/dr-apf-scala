@@ -1,0 +1,324 @@
+# APF-AJD S0 workflow DSL
+# Normative S0 orchestration with Agentless-ordered file localization and embedding fusion.
+dsl_version: "1.0"
+workflow_id: "apf_ajd.s0.defect_repair"
+workflow_version: {{ workflow_version | tojson }}
+requirement: "R1"
+mode: "sequential"
+experiment_profile: "specs/experiments/apf_ajd_3a_stateless.yaml"
+memory_policy:
+  cross_task_memory_enabled: false
+  episodic_artifacts_retrieved: false
+  semantic_memory_retrieved: false
+  procedural_memory_retrieved: false
+  promotion_enabled: false
+cache_policy:
+  cross_run_llm_replay: false
+  deterministic_embedding_index: true
+llm_budget:
+  total_calls_per_task: 3
+  per_task_type:
+    file_localization: 1
+    symbol_localization: 1
+    patch_generation: 1
+  retry_on_invalid_output: false
+  retry_on_test_failure: false
+execution_profile:
+  repo_id: {{ repo_id | tojson }}
+  base_commit: {{ base_commit | tojson }}
+  test_timeout_seconds: {{ test_timeout_seconds | int }}
+  max_context_chars: {{ max_context_chars | int }}
+  developer_checks: {{ developer_checks | tojson }}
+  integration_checks: {{ integration_checks | tojson }}
+
+artifacts:
+  input:
+    - TaskSpec
+  shared:
+    - RepoSnapshot
+    - LocalizationReport
+    - WorkOrder
+    - PatchSubmission
+    - IntegrationReport
+    - MaintainerDecision
+
+agents:
+  maintainer:
+    apf_machine: "M1"
+    ajd: "S0-구현기준명세.md (section 3.1)"
+    llm_allowed: false
+  localizer:
+    apf_machine: "M2"
+    ajd: "S0-구현기준명세.md (section 3.2)"
+    llm_allowed: true
+    task_types: ["file_localization", "symbol_localization"]
+  developer:
+    apf_machine: "M3"
+    ajd: "S0-구현기준명세.md (section 3.3)"
+    llm_allowed: true
+    task_type: "patch_generation"
+
+steps:
+  - id: intake.validate
+    agent: maintainer
+    apf_phenomenon: "P1"
+    kind: deterministic
+    operation: "task_spec.validate"
+    input: [TaskSpec]
+    preconditions:
+      - "TaskSpec schema is valid"
+      - "repo_id and base_commit are present"
+      - "execution budget is positive"
+    outputs: [ValidatedTaskSpec]
+    postconditions:
+      - "base_commit is immutable for this run"
+    on_failure: "finish_blocked"
+
+  - id: workspace.prepare
+    agent: maintainer
+    apf_phenomenon: "P1"
+    kind: deterministic
+    operation: "repository_cache.reuse_and_create_base_worktree"
+    input: [ValidatedTaskSpec]
+    preconditions:
+      - "repository is available"
+      - "repository cache is a bare mirror or can be initialized from origin"
+      - "workspace root is configured"
+    outputs: [WorkspaceHandle]
+    postconditions:
+      - "workspace is isolated from the source checkout"
+      - "workspace is at TaskSpec.base_commit"
+      - "shared repository cache remains separate from task worktrees"
+    on_failure: "finish_blocked"
+
+  - id: repository.file_tree
+    agent: localizer
+    apf_phenomenon: "P2"
+    kind: deterministic
+    operation: "repository.build_hierarchical_source_tree"
+    tools: ["T1"]
+    input: [WorkspaceHandle, ValidatedTaskSpec]
+    outputs: [RepositoryTree]
+    preconditions:
+      - "workspace commit equals base_commit"
+    postconditions:
+      - "tree contains stable repository-relative Python source paths"
+      - "tree truncation and visible file count are recorded"
+    on_failure: "finish_blocked"
+
+  - id: localization.files_infer
+    agent: localizer
+    apf_phenomenon: "P2"
+    kind: llm
+    task_type: "file_localization"
+    request_template: "llm_tasks/file_localization_task.json.j2"
+    response_schema: "llm_tasks/file_localization_response.schema.json"
+    max_calls: 1
+    input: [ValidatedTaskSpec, RepositoryTree]
+    preconditions:
+      - "repository file tree was generated at the immutable base commit"
+      - "tree truncation and visible paths are recorded"
+    outputs: [FileLocalizationProposal]
+    postconditions:
+      - "all proposed paths exist in the visible repository tree"
+      - "candidate count does not exceed configured top_n"
+    on_failure: "finish_failed_no_retry"
+
+  - id: repository.snapshot
+    agent: localizer
+    apf_phenomenon: "P2"
+    kind: deterministic
+    operation: "repository.embedding_retrieve_and_inspect"
+    tools: ["T1"]
+    input: [ValidatedTaskSpec, WorkspaceHandle, FileLocalizationProposal]
+    preconditions:
+      - "workspace commit equals base_commit"
+      - "Localizer has read_only access"
+      - "file-tree localization has completed"
+    outputs: [EmbeddingIndex, RetrievalReport, RetrievedFiles]
+    postconditions:
+      - "all paths are repository-relative"
+      - "embedding retrieval follows file-tree localization"
+      - "embedding index is cached by repository, commit, and model"
+    on_failure: "finish_blocked"
+
+  - id: localization.candidates.merge
+    agent: localizer
+    apf_phenomenon: "P2"
+    kind: deterministic
+    operation: "localization.merge_file_and_embedding_candidates"
+    tools: ["T1"]
+    input: [FileLocalizationProposal, RetrievedFiles, RepositoryTree]
+    outputs: [RepoSnapshot, LocalizationContext]
+    postconditions:
+      - "only paths present in the base-commit repository are included"
+      - "file and embedding ranks remain separately auditable"
+      - "overlapping candidates receive deterministic consensus priority"
+      - "merged_localization_candidates.json preserves both source lists and the merged order"
+    on_failure: "finish_blocked"
+
+  - id: localization.infer
+    agent: localizer
+    apf_phenomenon: "P2"
+    kind: llm
+    task_type: "symbol_localization"
+    request_template: "llm_tasks/localization_task.json.j2"
+    response_schema: "llm_tasks/localization_response.schema.json"
+    max_calls: 1
+    input: [ValidatedTaskSpec, RepoSnapshot, LocalizationContext]
+    preconditions:
+      - "file and embedding candidates were merged and AST-derived code_skeleton values prepared"
+      - "request fits configured context budget"
+    outputs: [LocalizationProposal]
+    postconditions:
+      - "response conforms to localization response schema"
+      - "all selected paths and non-null symbols exist in the supplied candidate skeletons"
+    on_failure: "finish_failed_no_retry"
+
+  - id: localization.validate
+    agent: localizer
+    apf_phenomenon: "P2"
+    kind: deterministic
+    operation: "localization.validate_references"
+    tools: ["T1"]
+    input: [LocalizationProposal, RepoSnapshot]
+    outputs: [LocalizationReport]
+    postconditions:
+      - "every candidate path exists in RepoSnapshot"
+      - "all evidence references resolve"
+      - "report includes uncertainty"
+    on_failure: "finish_failed_no_retry"
+
+  - id: work_order.issue
+    agent: maintainer
+    apf_phenomenon: "P3"
+    kind: deterministic
+    operation: "work_order.create"
+    input: [ValidatedTaskSpec, LocalizationReport]
+    outputs: [WorkOrder]
+    preconditions:
+      - "LocalizationReport is valid"
+    postconditions:
+      - "allowed_paths are explicit"
+      - "test commands come from approved task configuration"
+    on_failure: "finish_blocked"
+
+  - id: developer.workspace.prepare
+    agent: maintainer
+    apf_phenomenon: "P3"
+    kind: deterministic
+    operation: "workspace.create_developer_workspace"
+    input: [WorkOrder, WorkspaceHandle]
+    outputs: [DeveloperWorkspaceHandle, DeveloperContext]
+    postconditions:
+      - "workspace starts from base_commit"
+      - "Developer can modify only its isolated workspace"
+    on_failure: "finish_blocked"
+
+  - id: patch.propose
+    agent: developer
+    apf_phenomenon: "P3"
+    kind: llm
+    task_type: "patch_generation"
+    request_template: "llm_tasks/patch_generation_task.json.j2"
+    response_schema: "llm_tasks/patch_generation_response.schema.json"
+    max_calls: 1
+    input: [ValidatedTaskSpec, LocalizationReport, WorkOrder, DeveloperContext]
+    preconditions:
+      - "allowed_paths and test instructions are explicit"
+      - "only bounded code/test excerpts are included"
+    outputs: [PatchProposal]
+    postconditions:
+      - "response conforms to patch generation response schema"
+    on_failure: "finish_failed_no_retry"
+
+  - id: patch.gate_and_apply
+    agent: developer
+    apf_phenomenon: "P3"
+    kind: deterministic
+    operation: "patch.validate_and_apply"
+    tools: ["T2"]
+    input: [PatchProposal, WorkOrder, DeveloperWorkspaceHandle]
+    preconditions:
+      - "diff is parseable"
+      - "all changed paths are within WorkOrder.allowed_paths"
+      - "no absolute paths or parent traversal"
+    outputs: [AppliedPatch]
+    postconditions:
+      - "applied diff matches submitted diff"
+      - "workspace remains isolated"
+    on_failure: "finish_rejected_no_retry"
+
+  - id: developer.self_verify
+    agent: developer
+    apf_phenomenon: "P3"
+    kind: deterministic
+    operation: "verification.run_developer_checks"
+    tools: ["T3"]
+    input: [AppliedPatch, WorkOrder, DeveloperWorkspaceHandle]
+    preconditions:
+      - "test commands are allowlisted"
+      - "timeouts and resource limits are configured"
+    outputs: [DeveloperVerification]
+    postconditions:
+      - "commands, exit codes, duration, and log references are recorded"
+    on_failure: "continue_to_submission_with_failure_record"
+
+  - id: patch.submit
+    agent: developer
+    apf_phenomenon: "P3"
+    kind: deterministic
+    operation: "patch_submission.create"
+    input: [AppliedPatch, DeveloperVerification, WorkOrder]
+    outputs: [PatchSubmission]
+    postconditions:
+      - "submission diff equals workspace diff"
+      - "changed files and self-test results are included"
+    on_failure: "finish_failed_no_retry"
+
+  - id: integration.workspace.prepare
+    agent: maintainer
+    apf_phenomenon: "P4"
+    kind: deterministic
+    operation: "workspace.create_integration_workspace"
+    input: [ValidatedTaskSpec]
+    outputs: [IntegrationWorkspaceHandle]
+    postconditions:
+      - "workspace is clean and at base_commit"
+    on_failure: "finish_blocked"
+
+  - id: integration.verify
+    agent: maintainer
+    apf_phenomenon: "P4"
+    kind: deterministic
+    operation: "verification.run_integration_checks"
+    tools: ["T2", "T3"]
+    input: [PatchSubmission, WorkOrder, IntegrationWorkspaceHandle]
+    preconditions:
+      - "patch passes the same scope gate"
+      - "integration tests are configured"
+    outputs: [IntegrationReport]
+    postconditions:
+      - "report includes patch application, static checks, tests, exit codes, and logs"
+    on_failure: "continue_to_decision_with_failure_record"
+
+  - id: maintainer.decide
+    agent: maintainer
+    apf_phenomenon: "P4"
+    kind: deterministic
+    operation: "maintainer.apply_acceptance_policy"
+    input: [TaskSpec, WorkOrder, PatchSubmission, IntegrationReport]
+    outputs: [MaintainerDecision]
+    acceptance:
+      all:
+        - "patch applies cleanly"
+        - "scope gate passes"
+        - "required static checks pass"
+        - "configured integration tests pass"
+    on_failure: "finish_rejected_or_blocked"
+
+terminal_states:
+  - accepted
+  - rejected
+  - blocked
+  - failed

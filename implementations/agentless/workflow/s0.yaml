@@ -1,0 +1,45 @@
+# Agentless S0: fixed Stateless composition for one defect task.
+dsl_version: "1.0"
+workflow_id: "agentless.s0.defect_repair"
+workflow_version: "0.1.0"
+mode: "sequential"
+state_policy:
+  cross_task_memory_enabled: false
+  autonomous_stage_selection: false
+steps:
+  - id: task.validate
+    operation: "task_spec.validate"
+    input: [TaskSpec]
+    outputs: [ValidatedTaskSpec]
+  - id: repository.context
+    operation: "repository.context.build"
+    input: [ValidatedTaskSpec]
+    outputs: [RepositoryContext]
+  - id: localization.run
+    operation: "agentless.localization.run"
+    input: [ValidatedTaskSpec, RepositoryContext]
+    outputs: [LocalizationReport]
+  - id: edit_locations.refine
+    operation: "agentless.edit_locations.refine"
+    input: [ValidatedTaskSpec, RepositoryContext, LocalizationReport]
+    outputs: [EditLocationReport]
+  - id: patches.generate
+    operation: "agentless.patches.generate_bounded"
+    input: [ValidatedTaskSpec, RepositoryContext, EditLocationReport]
+    outputs: [PatchCandidates]
+  - id: tests.reproduction.generate_and_check
+    operation: "agentless.reproduction_tests.generate_and_check_on_base"
+    input: [ValidatedTaskSpec, RepositoryContext]
+    outputs: [ReproductionTestReport]
+    acceptance:
+      requires_execution_on_unmodified_base: true
+      model_assertion_alone_is_evidence: false
+  - id: patches.validate
+    operation: "agentless.patches.validate_and_select"
+    input: [ValidatedTaskSpec, PatchCandidates, ReproductionTestReport]
+    outputs: [ValidationReport, SelectedRepair]
+    acceptance:
+      requires_real_patch: true
+      requires_validation_evidence: true
+      requires_original_revision_regression_baseline: true
+      fixture_output_is_repair: false

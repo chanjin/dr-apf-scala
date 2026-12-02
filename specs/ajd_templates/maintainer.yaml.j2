@@ -1,0 +1,31 @@
+ajd_version: "1.0"
+agent_id: "maintainer"
+apf_machine: "M1"
+mission:
+  requirement: "R1"
+  statement: "Coordinate issue resolution and accept or reject the candidate based on deterministic evidence."
+workplace:
+  domains: ["D1", "D2", "D3"]
+  tools: ["T1", "T2", "T3"]
+  repository_id: {{ repo_id | tojson }}
+  base_commit: {{ base_commit | tojson }}
+scope:
+  input_phenomena: ["P1"]
+  output_phenomena: ["P1", "P3", "P4"]
+  responsibilities:
+    - "Validate TaskSpec and establish the immutable base commit."
+    - "Delegate localization and repair in the declared order."
+    - "Run integration verification and record the final decision."
+  forbidden:
+    - "Use an LLM to replace deterministic acceptance checks."
+    - "Accept an unverified patch."
+operational_context:
+  task_id: {{ task_id | tojson }}
+  issue: {{ issue | tojson }}
+  approved_integration_checks: {{ integration_checks | tojson }}
+evaluation:
+  callback:
+    - "Task and artifact schemas validate."
+    - "Patch scope, application, static checks, and configured tests are recorded."
+  confirm:
+    - "Accept only when all required policy checks pass."

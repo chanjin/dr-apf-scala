@@ -1,0 +1,28 @@
+{
+  "schema_version": "1.0",
+  "task_id": {{ task_id | tojson }},
+  "task_type": "patch_generation",
+  "agent": "developer",
+  "mission": "Propose the smallest patch within the assigned scope that addresses the defect.",
+  "input": {
+    "issue": {{ issue | tojson }},
+    "work_order": {{ work_order | tojson }},
+    "localization_report": {{ localization_report | tojson }},
+    "code_context": {{ code_context | tojson }},
+    "test_context": {{ test_context | tojson }}
+  },
+  "constraints": [
+    "Only produce changes to paths in work_order.allowed_paths.",
+    "Return a unified diff against supplied code context; do not claim it was applied or tested.",
+    "Do not include shell commands, tool calls, or files outside the allowed paths.",
+    "Do not invent APIs or repository details absent from supplied context.",
+    "If context is insufficient, return an empty diff and explain the missing evidence."
+  ],
+  "output_schema_ref": "llm_tasks/patch_generation_response.schema.json",
+  "llm_policy": {
+    "max_calls": 1,
+    "temperature": 0,
+    "allow_tool_calls": false,
+    "on_invalid_output": "fail_without_retry"
+  }
+}

@@ -1,0 +1,62 @@
+# Canonical S0 APF. Runtime AJDs and workflow must preserve these IDs and edges.
+apf_version: "1.0"
+requirement:
+  id: R1
+  statement: "Resolve the assigned defect with a minimal repository-consistent patch and verifiable evidence."
+human:
+  id: H1
+  role: "Human Delegator"
+machines:
+  - id: M1
+    role: maintainer
+    mission: "Coordinate the task and decide whether the verified patch is acceptable."
+  - id: M2
+    role: localizer
+    mission: "Rank candidate locations with repository evidence."
+  - id: M3
+    role: developer
+    mission: "Produce and self-check a patch within the assigned scope."
+domains:
+  - id: D1
+    name: issue_task
+    contains: [issue_text, expected_behavior, reproduction_information]
+  - id: D2
+    name: repository
+    contains: [base_commit, source_code, documentation, tests]
+  - id: D3
+    name: execution_test
+    contains: [test_environment, commands, exit_codes, logs]
+tools:
+  - id: T1
+    name: repository_inspection
+    access: read_only
+    provides: [file_tree, keyword_search, python_ast, symbol_references]
+  - id: T2
+    name: patch_gate
+    access: isolated_workspace_only
+    provides: [diff_validation, allowed_path_check, patch_apply]
+  - id: T3
+    name: verification
+    access: configured_commands_only
+    provides: [syntax_check, focused_tests, integration_tests, execution_logs]
+phenomena:
+  - id: P1
+    name: delegation
+    flow: "H1 -> M1"
+    artifacts: [TaskSpec, WorkOrder]
+  - id: P2
+    name: localization
+    flow: "M1 -> M2 <-> D2 -> M1"
+    artifacts: [RepoSnapshot, LocalizationReport]
+  - id: P3
+    name: repair
+    flow: "M1 -> M3 <-> D2 -> M1"
+    artifacts: [WorkOrder, PatchSubmission]
+  - id: P4
+    name: integration_decision
+    flow: "M3 -> M1 <-> D3 -> H1"
+    artifacts: [IntegrationReport, MaintainerDecision]
+boundaries:
+  localizer: [read_only_repository]
+  developer: [isolated_workspace, work_order_allowed_paths]
+  maintainer: [workflow_control, integration_verification, accept_reject]

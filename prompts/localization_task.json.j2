@@ -1,0 +1,31 @@
+{
+  "schema_version": "1.0",
+  "task_id": {{ task_id | tojson }},
+  "task_type": "symbol_localization",
+  "agent": "localizer",
+  "mission": "From the merged file-level candidates, inspect each code_skeleton and select the most relevant classes or functions for this issue. The skeleton contains declarations and signatures with function bodies elided; use only the listed symbols and provided evidence. This is the second localization pass; do not propose a patch.",
+  "input": {
+    "issue": {{ issue | tojson }},
+    "repository": {
+      "repo_id": {{ repo_id | tojson }},
+      "base_commit": {{ base_commit | tojson }},
+      "merged_candidate_files": {{ candidate_files | tojson }}
+    },
+    "related_tests": {{ related_tests | tojson }}
+  },
+  "constraints": [
+    "Return only paths present in input.repository.merged_candidate_files.",
+    "Do not invent symbols, line numbers, tests, or repository facts.",
+    "Cite evidence by candidate path and an exact supplied symbol or code_skeleton detail.",
+    "Use file_localization_rank and embedding_rank as provenance signals; do not treat rank alone as proof.",
+    "Express uncertainty when supplied evidence is insufficient.",
+    "Do not propose a patch or request tools."
+  ],
+  "output_schema_ref": "llm_tasks/localization_response.schema.json",
+  "llm_policy": {
+    "max_calls": 1,
+    "temperature": 0,
+    "allow_tool_calls": false,
+    "on_invalid_output": "fail_without_retry"
+  }
+}

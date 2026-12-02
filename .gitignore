@@ -1,0 +1,13 @@
+.scala-build/
+.bsp/
+.metals/
+target/
+out/
+dist/
+runs/
+workspaces/
+datasets/
+embeddings/
+models/
+.env
+*.log
