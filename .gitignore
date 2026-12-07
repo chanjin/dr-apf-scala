@@ -11,3 +11,6 @@ embeddings/
 models/
 .env
 *.log
+.DS_Store
+.idea/ 
+logs/
