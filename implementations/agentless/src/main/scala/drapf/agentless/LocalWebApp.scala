@@ -39,7 +39,7 @@ final class LocalWebApp(port: Int, cacheRoot: Path, workspaceRoot: Path, tasksFi
       taskIds: Vector[String],
       startedAt: Long,
       mode: String = "all",
-      populationSize: Int = taskIds.size,
+      populationSize: Int,
       @volatile var stopRequested: Boolean = false,
       @volatile var finishedAt: Long = 0L
   )
@@ -51,6 +51,8 @@ final class LocalWebApp(port: Int, cacheRoot: Path, workspaceRoot: Path, tasksFi
   restoreRuns()
   private val server = HttpServer.create(new InetSocketAddress("127.0.0.1", port), 0)
   private val executor = Executors.newCachedThreadPool()
+  private val batchExecutor = Executors.newSingleThreadExecutor()
+  private val batchAdmissionLock = new Object()
   server.setExecutor(executor)
   server.createContext("/", handle)
   resumeIncompleteBatches()
@@ -290,18 +292,25 @@ final class LocalWebApp(port: Int, cacheRoot: Path, workspaceRoot: Path, tasksFi
       RepairPipeline.restoreLegacyCheckpoint(run.task, workspaceRoot, staticPassed))
 
   private def createBatch(exchange: HttpExchange): Unit =
-    val body = new String(exchange.getRequestBody.readAllBytes(), StandardCharsets.UTF_8).trim
-    val request = if body.isEmpty then mapper.createObjectNode() else mapper.readTree(body)
-    val mode = if request.path("mode").asText("all") == "sample5" then "sample5" else "all"
-    val populationSize = datasetTasks.size
-    val selected = if mode == "sample5" then new scala.util.Random().shuffle(datasetTasks).take(math.min(5, populationSize)) else datasetTasks
-    val id = UUID.randomUUID().toString
-    val batch = BatchRecord(id, selected.map(_.taskId), System.currentTimeMillis(), mode, populationSize)
-    batches.put(id, batch)
-    persistBatch(batch)
-    executor.submit(new Runnable { def run(): Unit = runBatch(batch, batch.taskIds) })
-    val response = mapper.createObjectNode(); response.put("batch_id", id); response.put("status", "queued"); response.put("task_count", batch.taskIds.size); response.put("mode", mode); response.put("population_size", populationSize)
-    send(exchange, 202, mapper.writeValueAsString(response), "application/json; charset=utf-8")
+    batchAdmissionLock.synchronized {
+      batches.values().asScala.find(batch => batch.finishedAt == 0L && !batch.stopRequested) match
+        case Some(active) =>
+          val response = mapper.createObjectNode(); response.put("error", s"배치 ${active.id}가 아직 실행 또는 중단 처리 중입니다. 완료될 때까지 기다리거나 해당 배치에서 중단을 요청하세요.")
+          send(exchange, 409, mapper.writeValueAsString(response), "application/json; charset=utf-8")
+        case None =>
+          val body = new String(exchange.getRequestBody.readAllBytes(), StandardCharsets.UTF_8).trim
+          val request = if body.isEmpty then mapper.createObjectNode() else mapper.readTree(body)
+          val mode = if request.path("mode").asText("all") == "sample5" then "sample5" else "all"
+          val populationSize = datasetTasks.size
+          val selected = if mode == "sample5" then new scala.util.Random().shuffle(datasetTasks).take(math.min(5, populationSize)) else datasetTasks
+          val id = UUID.randomUUID().toString
+          val batch = BatchRecord(id, selected.map(_.taskId), System.currentTimeMillis(), mode, populationSize)
+          batches.put(id, batch)
+          persistBatch(batch)
+          batchExecutor.submit(new Runnable { def run(): Unit = runBatch(batch, batch.taskIds) })
+          val response = mapper.createObjectNode(); response.put("batch_id", id); response.put("status", "queued"); response.put("task_count", batch.taskIds.size); response.put("mode", mode); response.put("population_size", populationSize)
+          send(exchange, 202, mapper.writeValueAsString(response), "application/json; charset=utf-8")
+    }
 
   private def stopBatch(exchange: HttpExchange, batch: BatchRecord): Unit =
     require(batch.finishedAt == 0L, "이미 끝난 배치는 중단할 수 없습니다.")
@@ -359,14 +368,14 @@ final class LocalWebApp(port: Int, cacheRoot: Path, workspaceRoot: Path, tasksFi
       persistBatch(batch)
   }
 
-  private def resumeIncompleteBatches(): Unit = batches.values().asScala.filter(_.finishedAt == 0L).foreach { batch =>
+  private def resumeIncompleteBatches(): Unit = batches.values().asScala.filter(_.finishedAt == 0L).toVector.sortBy(_.startedAt).foreach { batch =>
     val started = runs.values().asScala.filter(_.batchId.contains(batch.id)).map(_.task.taskId).toSet
     val remaining = batch.taskIds.filterNot(started)
     if batch.stopRequested then
       cleanupBatchSharedCheckouts(batch)
       batch.finishedAt = System.currentTimeMillis()
       persistBatch(batch)
-    else if remaining.nonEmpty then executor.submit(new Runnable { def run(): Unit = runBatch(batch, remaining) })
+    else if remaining.nonEmpty then batchExecutor.submit(new Runnable { def run(): Unit = runBatch(batch, remaining) })
     else
       batch.finishedAt = System.currentTimeMillis()
       persistBatch(batch)

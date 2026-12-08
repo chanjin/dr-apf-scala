@@ -37,6 +37,10 @@ object RuntimePorts:
       val lock = locks.computeIfAbsent(key, _ => new Object())
       lock.synchronized(operation)
 
+  // Local Ollama models are often configured on small machines. Serializing calls
+  // avoids overloading the model when UI runs and batches overlap.
+  private val ollamaRequestGate = new java.util.concurrent.Semaphore(1, true)
+
   /** Git worktree adapter: clones/fetches into a bare cache and pins runs to the requested commit. */
   final class GitRepositoryAdapter extends RepositoryPort:
     private val safePart = "[A-Za-z0-9_.-]+".r
@@ -117,7 +121,9 @@ object RuntimePorts:
   final class OllamaClient(
       baseUrl: URI = URI.create(sys.env.getOrElse("APF_AJD_LLM_BASE_URL", "http://localhost:11434")),
       model: String = sys.env.getOrElse("APF_AJD_LLM_MODEL", "gemma4:e4b"),
-      timeout: Duration = Duration.ofSeconds(300),
+      timeout: Duration = Duration.ofSeconds(
+        sys.env.get("APF_AJD_LLM_TIMEOUT_SECONDS").flatMap(_.toLongOption).filter(_ > 0).getOrElse(900L)
+      ),
       temperature: Double = 0.0,
       contextLength: Int = 32768
   ) extends ChatModel with Embedder:
@@ -169,13 +175,23 @@ object RuntimePorts:
       result
 
     private def post(url: String, payload: JsonNode): JsonNode =
+      val requestBody = mapper.writeValueAsString(payload)
+      val requestBytes = requestBody.getBytes(StandardCharsets.UTF_8).length
       val request = HttpRequest.newBuilder(URI.create(url)).timeout(timeout)
         .header("Content-Type", "application/json")
-        .POST(HttpRequest.BodyPublishers.ofString(mapper.writeValueAsString(payload))).build()
-      val response = http.send(request, HttpResponse.BodyHandlers.ofString())
-      require(response.statusCode() >= 200 && response.statusCode() < 300,
-        s"Ollama HTTP ${response.statusCode()}: ${response.body().takeRight(1200)}")
-      mapper.readTree(response.body())
+        .POST(HttpRequest.BodyPublishers.ofString(requestBody)).build()
+      ollamaRequestGate.acquire()
+      try
+        val response = http.send(request, HttpResponse.BodyHandlers.ofString())
+        require(response.statusCode() >= 200 && response.statusCode() < 300,
+          s"Ollama HTTP ${response.statusCode()}: ${response.body().takeRight(1200)}")
+        mapper.readTree(response.body())
+      catch
+        case error: java.net.http.HttpTimeoutException =>
+          val modelName = payload.path("model").asText("unknown")
+          val inputItems = if payload.path("input").isArray then payload.path("input").size() else payload.path("messages").size()
+          throw RuntimeException(s"Ollama request timed out after ${timeout.toSeconds}s (model=$modelName, input_items=$inputItems, request_bytes=$requestBytes)", error)
+      finally ollamaRequestGate.release()
 
   /** Runs intake, repository preparation/inspection, file localization and WorkOrder creation. */
   final class LocalizationRunner(
